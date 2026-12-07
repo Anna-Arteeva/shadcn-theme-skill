@@ -1,8 +1,8 @@
 {
   "name": "shadcn-theme",
   "displayName": "ShadCN Theme Generator",
-  "version": "1.0.0",
-  "description": "Convert raw design tokens into a drop-in ShadCN/Tailwind v4 globals.css file with light, dark, and theme bindings.",
+  "version": "2.0.0",
+  "description": "Convert any legacy theme or design tokens (pasted, file, or Figma) into a current shadcn/ui Tailwind v4 theme, with a translation map between legacy and shadcn names.",
   "author": "Anna Arteeva",
   "license": "MIT",
   "keywords": [
@@ -24,6 +24,10 @@
     {
       "type": "template",
       "path": "assets/globals.template.css"
+    },
+    {
+      "type": "template",
+      "path": "assets/theme-map.template.md"
     }
   ],
   "documentation": {

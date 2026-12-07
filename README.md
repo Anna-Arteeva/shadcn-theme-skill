@@ -1,156 +1,73 @@
 # ShadCN Theme Generator
 
-Convert raw design tokens into a production-ready `globals.css` for ShadCN/Tailwind v4 projects.
+A Claude skill that turns a legacy theme from any source into a current shadcn/ui theme, and writes a translation map between the old token names and the new ones.
 
-## Overview
+## What it does
 
-This skill takes design tokens in any format (JSON, Markdown tables, loose hex lists, screenshots) and generates a single, drop-in `globals.css` file with:
+- **Takes tokens from anywhere** — pasted into the prompt, a file (JSON, CSS/SCSS, Markdown, Tailwind config, JS theme object), a screenshot, or Figma variables through the Figma MCP.
+- **Renames them to what shadcn understands** — maps by role, with rules for Material, Bootstrap, Chakra, Radix Colors, numeric ramps, Tokens Studio / DTCG and older shadcn themes.
+- **Fills the gaps** — derives missing variables from your palette and computes foreground colors for contrast.
+- **Builds the dark theme** — uses your dark values where they exist and derives the rest.
+- **Keeps what shadcn has no slot for** — status colors, extra brand colors, heading fonts, shadows become custom variables with Tailwind utilities.
+- **Writes a translation layer** — `theme-map.md`, plus an optional `legacy-aliases.css`.
 
-- `:root` block for light-mode token values
-- `.dark` block for dark-mode variants
-- `@theme inline` block for Tailwind v4 theme bindings
+## Output
 
-No modifications needed — copy the output directly into your ShadCN project.
-
-## Features
-
-✨ **Smart token mapping** — automatically maps your tokens to ShadCN semantic slots (primary, secondary, muted, accent, destructive, etc.)
-
-🌓 **Dark mode ready** — derives dark-mode primaries by lightening the brand color; preserves dark-mode shadows as pure black
-
-🎨 **Shadow tinting** — light-mode shadows tint with your brand primary for visual cohesion; dark-mode shadows stay neutral
-
-📝 **Provenance tracking** — preserves original token names and descriptions as comments in the output
-
-🔄 **Flexible input** — accepts JSON (Tokens Studio, Design Tokens format), Markdown tables, plain hex lists, or even casual natural language
+| File | Purpose |
+|---|---|
+| `globals.css` | `@theme inline`, `:root`, `.dark` in the current shadcn format (Tailwind v4, OKLCH). Written into the file your `components.json` points at; existing imports and rules are preserved. |
+| `theme-map.md` | Every legacy token and what it became (mapped, custom, dropped), every generated value, and a reverse lookup from shadcn variable to legacy token. |
+| `legacy-aliases.css` | Old CSS variable names defined as aliases of the new ones, so existing code keeps working while you migrate. Only for CSS-variable sources. |
 
 ## Installation
 
-### Via Claude Code
-
-1. Download `shadcn-theme.skill`
-2. Double-click to install, or drag into Claude Code
-3. Restart Claude Code (if prompted)
-
-### Via CLI
-
 ```bash
-unzip shadcn-theme.skill -d ~/.claude/skills/
-```
-
-### Via Git
-
-```bash
-git clone https://github.com/annaarteeva/shadcn-theme-skill.git ~/.claude/skills/shadcn-theme
+git clone https://github.com/Anna-Arteeva/shadcn-theme-skill.git ~/.claude/skills/shadcn-theme
 ```
 
 ## Usage
 
-In any Claude Code session, describe your design tokens and what you want:
+```
+Migrate our old theme in src/styles/legacy-theme.css to shadcn.
+```
 
 ```
-Here are my brand colors from Figma:
-- background: #F7F5F0
-- text: #1B1B1B
-- brand: #2E5BFF
-- border: #E2DFD6
-- font: Söhne, system-ui, sans-serif
+Pull the color variables from this Figma file and build our shadcn theme: <figma link>
+```
 
+```
+background #F7F5F0, text #1B1B1B, brand #2E5BFF, border #E2DFD6, font Söhne.
 Generate a globals.css for shadcn.
 ```
 
-Or paste a JSON snippet:
-
-```json
-{
-  "color": {
-    "surface": { "$value": "#F7F5F0" },
-    "ink": { "$value": "#1B1B1B" },
-    "primary": { "$value": "#2E5BFF" }
-  },
-  "font": {
-    "body": { "$value": "Söhne, system-ui, sans-serif" }
-  }
-}
-```
-
-The skill will output a single `css` code block ready to paste into your `app/globals.css`.
-
-## Mapping Rules
-
-| Your Token | → | ShadCN Variables |
-|---|---|---|
-| Background color | | `--background` |
-| Primary text | | `--foreground`, `--card-foreground`, `--popover-foreground` |
-| Main brand / action color | | `--primary`, `--ring`, `--sidebar-primary` |
-| Light tint of brand | | `--secondary` |
-| Subtle / muted text | | `--muted-foreground` |
-| Border color | | `--border`, `--input` |
-| Accent / highlight | | `--accent` |
-| Body font | | `--font-sans` |
-| Serif font | | `--font-serif` |
-| Monospace font | | `--font-mono` |
-| Corner radius | | `--radius` |
-
-Tokens with no semantic match become custom variables and are exposed in `@theme inline` for use as Tailwind utilities.
-
-## Dark Mode
-
-The skill automatically:
-
-- **Lightens the primary** by ~20% in `.dark` for readability on dark surfaces
-- **Keeps dark-mode shadows pure black** — no tinting needed
-- **Preserves all dark-mode defaults** from ShadCN unless you provide overrides
-
-## Example
-
-**Input:**
+Later, with the map in place:
 
 ```
-background #FAFAFA, text #1A1A1A, brand #FF5722, border #E0E0E0, font Inter
+Which shadcn variable replaced --brand-primary?
+Rename the old variables in src/ to the shadcn ones.
+The tokens changed — update the theme.
+Give me the current theme back as our legacy tokens.
 ```
 
-**Output:**
+## What's included
 
-```css
-:root {
-  --background: #fafafa;
-  --foreground: #1a1a1a;
-  /* ... brand colors, borders, fonts, all three sections ... */
-}
+- `SKILL.md` — the workflow
+- `references/mapping.md` — what each shadcn variable is for, and how common token systems map to it
+- `references/translation-layer.md` — the `theme-map.md` format and how to translate forward, backward and on update
+- `assets/globals.template.css` — the current shadcn default theme
+- `assets/theme-map.template.md` — the map skeleton
+- `scripts/color.mjs` — zero-dependency Node helper: OKLCH conversion, contrast, foreground picking, theme validation
 
-.dark {
-  --primary: #ff8a65; /* lightened for dark surfaces */
-  /* ... */
-}
-
-@theme inline {
-  /* ... all color, font, radius, and shadow bindings ... */
-}
+```bash
+node scripts/color.mjs check app/globals.css
 ```
-
-## Triggering Phrases
-
-The skill auto-triggers on requests like:
-
-- "Generate a globals.css from these design tokens"
-- "Turn these brand colors into a shadcn theme"
-- "Build me a Tailwind theme from this palette"
-- "Make these design tokens work with shadcn"
-- "I have a color system, give me the CSS"
-- "Convert these tokens to globals.css"
-
-No need to say "shadcn" explicitly — the skill recognizes design-token requests broadly.
-
-## What's Included
-
-- **SKILL.md** — Full mapping rules, dark-mode logic, naming conventions, and a worked example
-- **assets/globals.template.css** — The canonical ShadCN Tailwind v4 default template
 
 ## Requirements
 
-- Claude Code (any recent version)
-- A ShadCN/Tailwind v4 project
+- Claude Code
+- A shadcn/ui project on Tailwind v4
+- Node 18+ for the color helper (optional but recommended)
+- The Figma MCP server, only for reading tokens from Figma
 
 ## License
 
@@ -158,22 +75,7 @@ MIT
 
 ## Support
 
-For issues, suggestions, or contributions:
+- **GitHub:** [Anna-Arteeva/shadcn-theme-skill](https://github.com/Anna-Arteeva/shadcn-theme-skill)
+- **Issues:** [Report a bug or request a feature](https://github.com/Anna-Arteeva/shadcn-theme-skill/issues)
 
-- **GitHub:** [annaarteeva/shadcn-theme-skill](https://github.com/annaarteeva/shadcn-theme-skill)
-- **Issues:** [Report a bug or request a feature](https://github.com/annaarteeva/shadcn-theme-skill/issues)
-
-## Changelog
-
-### v1.0.0 (2026-05-10)
-
-- Initial release
-- Full ShadCN/Tailwind v4 support
-- Light/dark mode variants
-- Shadow tinting with brand primary
-- Provenance comment tracking
-- Flexible token input (JSON, hex lists, natural language)
-
----
-
-**Made with 🎨 for designers and developers who want theming without the fuss.**
+See [CHANGELOG.md](CHANGELOG.md) for release notes.

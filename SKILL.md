@@ -1,317 +1,146 @@
 ---
 name: shadcn-theme
 description: >
-  Convert raw design tokens (colors, typography, shadows, radii) into a single,
-  drop-in ShadCN/Tailwind v4 globals.css file with :root, .dark, and
-  @theme inline blocks. Use this skill any time the user provides design tokens —
-  from Figma variables, Tokens Studio JSON, a brand style guide, a list of hex
-  values, a Markdown table, or even a screenshot of a palette — and wants a
-  ShadCN-ready theme file. Trigger even if the user doesn't say "shadcn"
-  explicitly: phrases like "turn these brand colors into a theme",
-  "generate globals.css from these tokens", "build me a Tailwind theme from
-  this palette", "make these design tokens work with shadcn",
-  or "I have a color system, give me the CSS" should all invoke this skill.
+  Convert any existing theme or set of design tokens into a current shadcn/ui
+  (Tailwind v4, OKLCH) theme: a globals.css with @theme inline, :root and .dark,
+  plus a theme-map.md translation layer that maps every legacy token to its
+  shadcn variable and back. Accepts tokens pasted into the prompt, a dropped or
+  referenced file (JSON, CSS/SCSS, Markdown, Tailwind config, Tokens Studio /
+  DTCG), a screenshot of a palette, or variables fetched from Figma through the
+  Figma MCP. Renames legacy variables to shadcn's names, fills the gaps,
+  generates a dark theme, and keeps tokens that have no shadcn equivalent as
+  custom variables. Use it whenever the user has a color system, brand palette,
+  legacy theme or Figma variables and wants them working in shadcn or Tailwind,
+  even if they never say "shadcn": "turn these brand colors into a theme",
+  "generate globals.css from these tokens", "migrate our old theme to shadcn",
+  "pull the variables from this Figma file into our theme", "which shadcn
+  variable replaced --brand-primary?", or "update the theme, the tokens
+  changed". Also use it to translate between legacy and shadcn names later,
+  using an existing theme-map.md.
 ---
 
 # shadcn-theme
 
-Take raw design tokens in any shape and emit one `globals.css` that drops into a fresh ShadCN/Tailwind v4 project with no further edits.
+Turn a legacy theme from any source into a theme shadcn/ui understands, and leave behind a map that lets people and agents move between the old names and the new ones.
 
 ## What you produce
 
-A **single `css` code block** containing three sections, in this order:
+| File | Purpose |
+|---|---|
+| `globals.css` | The shadcn theme: `@theme inline`, `:root`, `.dark`. Structure follows `assets/globals.template.css`. |
+| `theme-map.md` | The translation layer. Every legacy token, where it went, and how to get back. Format in `references/translation-layer.md`. |
+| `legacy-aliases.css` | Optional. Old variable names defined as aliases of the new ones, so existing code keeps working during a migration. Write it only when the legacy source is CSS custom properties that code already references. |
 
-1. `:root { … }` — light-mode token values
-2. `.dark { … }` — dark-mode token values
-3. `@theme inline { … }` — Tailwind v4 theme bindings
+**Where they go.** In a project, read `components.json` and write the theme to the file named by `tailwind.css` (commonly `app/globals.css` or `src/styles/globals.css`); put `theme-map.md` and `legacy-aliases.css` beside it. If that CSS file already exists, replace only the `@theme inline`, `:root` and `.dark` blocks and leave everything else (imports, `@layer` rules, other at-rules) exactly as it is — the project's import header reflects what it has installed. If the project has no such file yet, start from the template and keep only the `@import` lines whose packages are in `package.json` (`tw-animate-css`, `shadcn`), telling the user what you left out. Leave the legacy source file in place; removing it is the user's call once nothing references it. With no project (plain chat), return the CSS in one `css` code block followed by the map in a `markdown` block.
 
-Nothing else — no preamble, no trailing prose, no separate files. The user copies the block into their `app/globals.css` and is done.
+Finish with a short summary: files written, how many legacy tokens were mapped, kept as custom and dropped, how many variables were generated, and any mapping you were unsure about. Do not paste the whole file back into chat when you wrote it to disk.
 
 ## Workflow
 
-1. **Read the default template.** Open `assets/globals.template.css`. This is the canonical ShadCN starter — the source of every default value and the exact ordering/structure your output must follow.
+### 1. Get the tokens
 
-2. **Parse the user's tokens.** Inputs vary widely (Tokens Studio JSON, a Figma export, a Markdown table, a casual list like "background #FAFAFA, brand #FF5722"). Extract: color values, font stacks, radii, shadows, plus any **original token name** and **description** the format carries.
+Take them from wherever the user put them:
 
-3. **Apply mapping rules** (next section) to slot the user's tokens into the right ShadCN semantic variables.
+- **Pasted in the prompt** — any shape: JSON, CSS, a table, a loose list, prose.
+- **A file** — dropped into the conversation or named by path. Read it in full. Typical: `.json` (Tokens Studio, W3C DTCG, Style Dictionary), `.css` / `.scss` / `.less` (custom properties or `$variables`), `.md` (brand guide tables), `tailwind.config.{js,ts}` (v3 `theme.extend`), `.ts` / `.js` theme objects (MUI, Chakra, styled-components). If the user points at a folder or says "our current theme", search the project for the token source rather than asking.
+- **Figma** — when the user gives a Figma link or says the tokens are in Figma, use the Figma MCP. Follow that server's own instructions for sessions and skills, then read the variables: `get_variable_defs` returns the variables a node uses; for whole collections with every mode (light/dark), read the local variable collections through `use_figma`. Keep collection, mode, variable name and description. If the Figma tools are not available, say so and ask for an export or a paste instead.
+- **A screenshot** — read the swatches and labels; mark every value read this way as low confidence in the map, because colors sampled from an image are approximate.
 
-4. **Fill the rest from defaults.** Any slot the user didn't cover keeps its value from `assets/globals.template.css` — including `--destructive`, charts, fonts, and the full shadow scale if the user didn't provide one.
+Before mapping, normalize the input into a flat list of tokens, each with: original name (full path, e.g. `color.brand.500`), value, mode (light / dark / none), description, and whether it is an alias of another token. Resolve aliases (`{color.brand.500}`, `var(--x)`, `$x`) to concrete values but remember the chain — a semantic token that points at a primitive tells you what the primitive is *for*.
 
-5. **Tint shadows in light mode** with the brand primary (see Shadow handling). Dark-mode shadows stay default black.
+Detect dark values the source already has: a `.dark` or `[data-theme="dark"]` block, `@media (prefers-color-scheme: dark)`, Figma modes, token sets or files named dark / night, `-dark` suffixed names.
 
-6. **Emit one fenced `css` code block** — see Output format.
+### 2. Map legacy tokens to shadcn variables
 
-## Mapping rules
+Read `references/mapping.md`. It lists the shadcn variables, what each one is used for, the legacy names that usually correspond to them across common systems (Material, Bootstrap, Chakra, Radix scales, numeric ramps, older shadcn), and how to choose when the names are ambiguous.
 
-| User-provided token | ShadCN slot(s) |
-|---|---|
-| Background color | `--background` |
-| Primary text color | `--foreground`, `--card-foreground`, `--popover-foreground` |
-| Main brand / action color | `--primary`, `--ring`, `--sidebar-primary` |
-| Light tint of brand color | `--secondary` |
-| Subtle / muted text color | `--muted-foreground` |
-| Border color | `--border`, `--input` |
-| Highlight / accent color | `--accent` |
-| Body / sans font | `--font-sans` |
-| Serif font | `--font-serif` |
-| Mono font | `--font-mono` |
-| Base corner radius | `--radius` |
-| Anything with no clean semantic equivalent | Keep as a custom variable; **also expose it inside `@theme inline`** so it's available as a Tailwind utility |
+Map by **role, not by name**. A token called `secondary` in a legacy system is often a second brand color, which in shadcn is a custom token or `--accent`; shadcn's `--secondary` is a quiet neutral fill. Getting this wrong repaints every secondary button, so check what the legacy token was actually used for.
 
-If the user only gives a brand primary (no explicit secondary tint), derive a light tint by mixing the primary with white at ~90% white.
+Each legacy token ends up in exactly one of these groups, and the map records which:
 
-## Dark mode
+- **mapped** — it becomes a shadcn variable (possibly several, e.g. border color → `--border` and `--input`).
+- **custom** — it has no shadcn equivalent. Keep it as its own variable (see step 4).
+- **dropped** — it does not become a variable of its own: tokens with no place in a CSS theme (breakpoints, z-index, component measurements), and primitives whose value already reached the theme through a semantic token that aliases them. List it with the reason; never drop silently.
 
-- For surfaces (`--background`, `--card`, `--popover`, `--sidebar`): keep the template's dark values unless the user explicitly provides dark-mode equivalents.
-- For `--primary` in `.dark`: lighten the brand primary so it stays visible on dark surfaces (mix with white at ~15–25%).
-- For `--secondary`, `--muted`, `--accent` in `.dark`: keep the template's neutral dark grays unless overridden.
-- For dark-mode `--ring` and `--sidebar-primary`: derive from the lightened primary.
+Primitives that nothing references: keep standalone colors as custom tokens (a color someone defined is probably used somewhere); drop whole numeric ramps unless the user wants the primitives available as utilities.
 
-## Shadow handling
+When a mapping is a judgment call, make the call, flag it as low confidence in the map and mention it in your summary. Ask the user only when a wrong guess would be expensive to undo — for example two plausible candidates for `--primary`.
 
-- **Light mode shadows** (`--shadow-2xs` through `--shadow-2xl` in `:root`): replace the `hsl(0 0% 0% / …)` color with an HSL representation of the brand primary, keeping the existing alpha values. Convert the primary hex to HSL channels for this. Also set `--shadow-color` to the primary in `oklch()` form (or `hsl()` if oklch conversion isn't straightforward — both are valid).
-- **Dark mode shadows** (in `.dark`): leave the template defaults unchanged. Black-on-dark reads as a real shadow; tinted shadows on dark backgrounds usually don't.
+### 3. Fill the gaps
 
-## Naming rules
+Every variable in the template must have a value in `:root` and in `.dark`. For those the legacy theme did not provide, derive from what it did provide before falling back to the template default, so the result looks like one theme rather than a brand color on a stock gray page. These rules are for light mode; step 5 covers dark.
 
-- **kebab-case only** — no spaces, no camelCase, no underscores.
-- Map unconventional input names (e.g. `Brand/Primary500`, `colors.surface.default`, `text/secondary`) to the **nearest ShadCN equivalent** rather than inventing new variable names.
-- Never introduce a custom naming convention that isn't already in the template.
-- Custom variables that don't fit any semantic slot use kebab-case too: `--brand-coral`, `--surface-elevated`, etc.
+- **Text on neutral surfaces** (`--card-foreground`, `--popover-foreground`, `--sidebar-foreground`, `--secondary-foreground`, `--accent-foreground`, `--sidebar-accent-foreground`): use `--foreground`.
+- **Text on colored fills** (`--primary-foreground`, `--sidebar-primary-foreground`, foregrounds of custom status and brand tokens): run `scripts/color.mjs fg <fill>` and use the value it prints. Do not eyeball contrast.
+- **Surfaces**: `--card` and `--popover` follow `--background` unless the source has an elevated surface. `--sidebar` follows `--background`, or the source's subtle surface if it has one.
+- **Quiet fills** (`--secondary`, `--muted`, `--accent`): if the legacy neutrals are tinted, keep the tint — `color.mjs shade <legacy border or subtle neutral> 0.97` gives the template's lightness with the legacy hue and chroma. Otherwise use the template values.
+- **`--muted-foreground`**: legacy secondary-text color; if only one mode has it, `shade` it to the template's lightness for the other mode (0.556 light, 0.708 dark).
+- **`--ring`, `--sidebar-primary`, `--sidebar-ring`**: follow `--primary`. The sidebar group mirrors its non-sidebar counterpart unless the source styles navigation separately.
+- **`--destructive`**: legacy error / danger color if present, else the template value.
+- **`--chart-1`…`--chart-5`**: the legacy data-visualization palette if there is one, else the template values. Do not invent chart colors from the brand color.
 
-## Comments in the output
+### 4. Keep custom tokens
 
-Two kinds of comments, both short:
+Anything that carries meaning but has no shadcn slot stays, under a kebab-case name close to the original: status colors (`--success`, `--warning`, `--info`, each with a `-foreground` partner), extra brand colors (`--brand-coral`), elevated surfaces, primitive ramps the user wants available (`--brand-500`), heading fonts, shadows, extra radii.
 
-1. **Group headers** — one inline comment per logical group of variables, explaining what the group is for. Examples:
-   ```css
-   --background: #fafafa;
-   --foreground: #1a1a1a; /* page surfaces and primary text */
-   ```
-   ```css
-   --primary: #ff5722;
-   --primary-foreground: #ffffff; /* brand action color */
-   ```
-   Place the comment on the **last line** of the group, not on every line.
+Declare each one in `:root`, give it a `.dark` value if it is mode-dependent, and bind it in `@theme inline` under the right namespace so Tailwind generates utilities — this is shadcn's documented way of adding tokens:
 
-2. **Provenance comments** — when the input token carries an original name and/or description, append it to the relevant variable:
-   ```css
-   --primary: #ff5722; /* original: brand.primary.500 — main brand action color */
-   ```
-   Format: `/* original: <original-name> — <description> */`. Drop either part if it's missing. Skip entirely for variables that came from defaults (no input token, no comment needed).
-
-Don't comment every line. Comments exist to help a human pick the file up later, not to narrate the CSS.
-
-## Output format
-
-ALWAYS use this exact structure:
-
-````
 ```css
-:root {
-  /* … light-mode values, in the same order as the template … */
-}
-
-.dark {
-  /* … dark-mode values, in the same order as the template … */
-}
-
+:root   { --warning: oklch(0.84 0.16 84); --warning-foreground: oklch(0.28 0.07 46); }
+.dark   { --warning: oklch(0.41 0.11 46); --warning-foreground: oklch(0.99 0.02 95); }
 @theme inline {
-  /* … theme bindings, including any custom variables you added … */
-}
-```
-````
-
-- One single fenced `css` block. No prose before or after.
-- Variable order matches `assets/globals.template.css` — colors first, then fonts, then radius, then shadows, then spacing.
-- Custom variables (tokens with no semantic slot) go at the end of their respective section in `:root` / `.dark`, and are added to `@theme inline` as `--color-<name>: var(--<name>);` (or the appropriate Tailwind theme prefix: `--font-<name>`, `--radius-<name>`, `--shadow-<name>`).
-
-## Example
-
-**Input from user:**
-```json
-{
-  "color": {
-    "bg":      { "$value": "#FAFAFA", "$description": "page background" },
-    "text":    { "$value": "#1A1A1A", "$description": "primary text" },
-    "brand":   { "$value": "#FF5722", "$description": "main brand action" },
-    "border":  { "$value": "#E0E0E0" }
-  },
-  "font":  { "sans": { "$value": "Inter, system-ui, sans-serif" } },
-  "radius":{ "base": { "$value": "0.5rem" } }
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
 }
 ```
 
-**Output:**
-````
+That pattern is for colors, where the `:root` name and the `--color-*` binding differ. Fonts, radii and shadows already carry their namespace in the name, so declaring them in `:root` would mean binding a variable to itself. Write those values once, directly in `@theme inline`:
+
 ```css
-:root {
-  --background: #fafafa; /* original: color.bg — page background */
-  --foreground: #1a1a1a; /* original: color.text — primary text */
-  --card: #fafafa;
-  --card-foreground: #1a1a1a;
-  --popover: #fafafa;
-  --popover-foreground: #1a1a1a; /* surface + text on cards and popovers */
-  --primary: #ff5722; /* original: color.brand — main brand action */
-  --primary-foreground: #ffffff;
-  --secondary: #ffe5db;
-  --secondary-foreground: #1a1a1a; /* brand + light tint */
-  --muted: #f5f5f5;
-  --muted-foreground: #737373; /* subtle backgrounds and secondary text */
-  --accent: #f5f5f5;
-  --accent-foreground: #1a1a1a; /* hover / highlight */
-  --destructive: #e7000b;
-  --destructive-foreground: #ffffff;
-  --border: #e0e0e0; /* original: color.border */
-  --input: #e0e0e0;
-  --ring: #ff5722; /* borders, inputs, focus rings */
-  --chart-1: #91c5ff;
-  --chart-2: #3a81f6;
-  --chart-3: #2563ef;
-  --chart-4: #1a4eda;
-  --chart-5: #1f3fad; /* default chart palette */
-  --sidebar: #fafafa;
-  --sidebar-foreground: #1a1a1a;
-  --sidebar-primary: #ff5722;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f5f5f5;
-  --sidebar-accent-foreground: #1a1a1a;
-  --sidebar-border: #e0e0e0;
-  --sidebar-ring: #ff5722; /* sidebar surfaces and accents */
-  --font-sans: Inter, system-ui, sans-serif; /* original: font.sans */
-  --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  --radius: 0.5rem; /* original: radius.base */
-  --shadow-x: 0;
-  --shadow-y: 1px;
-  --shadow-blur: 3px;
-  --shadow-spread: 0px;
-  --shadow-opacity: 0.1;
-  --shadow-color: oklch(0.65 0.20 35);
-  --shadow-2xs: 0 1px 3px 0px hsl(14 100% 57% / 0.05);
-  --shadow-xs: 0 1px 3px 0px hsl(14 100% 57% / 0.05);
-  --shadow-sm: 0 1px 3px 0px hsl(14 100% 57% / 0.10), 0 1px 2px -1px hsl(14 100% 57% / 0.10);
-  --shadow: 0 1px 3px 0px hsl(14 100% 57% / 0.10), 0 1px 2px -1px hsl(14 100% 57% / 0.10);
-  --shadow-md: 0 1px 3px 0px hsl(14 100% 57% / 0.10), 0 2px 4px -1px hsl(14 100% 57% / 0.10);
-  --shadow-lg: 0 1px 3px 0px hsl(14 100% 57% / 0.10), 0 4px 6px -1px hsl(14 100% 57% / 0.10);
-  --shadow-xl: 0 1px 3px 0px hsl(14 100% 57% / 0.10), 0 8px 10px -1px hsl(14 100% 57% / 0.10);
-  --shadow-2xl: 0 1px 3px 0px hsl(14 100% 57% / 0.25); /* shadows tinted with brand primary */
-  --tracking-normal: 0em;
-  --spacing: 0.25rem;
-}
-
-.dark {
-  --background: #0a0a0a;
-  --foreground: #fafafa;
-  --card: #171717;
-  --card-foreground: #fafafa;
-  --popover: #262626;
-  --popover-foreground: #fafafa;
-  --primary: #ff8a65; /* lightened brand for dark surfaces */
-  --primary-foreground: #1a1a1a;
-  --secondary: #262626;
-  --secondary-foreground: #fafafa;
-  --muted: #262626;
-  --muted-foreground: #a1a1a1;
-  --accent: #404040;
-  --accent-foreground: #fafafa;
-  --destructive: #ff6467;
-  --destructive-foreground: #fafafa;
-  --border: #282828;
-  --input: #343434;
-  --ring: #ff8a65;
-  --chart-1: #91c5ff;
-  --chart-2: #3a81f6;
-  --chart-3: #2563ef;
-  --chart-4: #1a4eda;
-  --chart-5: #1f3fad;
-  --sidebar: #171717;
-  --sidebar-foreground: #fafafa;
-  --sidebar-primary: #ff8a65;
-  --sidebar-primary-foreground: #1a1a1a;
-  --sidebar-accent: #262626;
-  --sidebar-accent-foreground: #fafafa;
-  --sidebar-border: #282828;
-  --sidebar-ring: #525252;
-  --font-sans: Inter, system-ui, sans-serif;
-  --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  --radius: 0.5rem;
-  --shadow-x: 0;
-  --shadow-y: 1px;
-  --shadow-blur: 3px;
-  --shadow-spread: 0px;
-  --shadow-opacity: 0.1;
-  --shadow-color: oklch(0 0 0);
-  --shadow-2xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
-  --shadow-xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
-  --shadow-sm: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 1px 2px -1px hsl(0 0% 0% / 0.10);
-  --shadow: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 1px 2px -1px hsl(0 0% 0% / 0.10);
-  --shadow-md: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 2px 4px -1px hsl(0 0% 0% / 0.10);
-  --shadow-lg: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 4px 6px -1px hsl(0 0% 0% / 0.10);
-  --shadow-xl: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 8px 10px -1px hsl(0 0% 0% / 0.10);
-  --shadow-2xl: 0 1px 3px 0px hsl(0 0% 0% / 0.25);
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
-
-  --font-sans: var(--font-sans);
-  --font-mono: var(--font-mono);
-  --font-serif: var(--font-serif);
-
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-
-  --shadow-2xs: var(--shadow-2xs);
-  --shadow-xs: var(--shadow-xs);
-  --shadow-sm: var(--shadow-sm);
-  --shadow: var(--shadow);
-  --shadow-md: var(--shadow-md);
-  --shadow-lg: var(--shadow-lg);
-  --shadow-xl: var(--shadow-xl);
-  --shadow-2xl: var(--shadow-2xl);
+  --font-heading: "Fraunces", Georgia, serif;
+  --radius-pill: 999px;
+  --shadow-card: 0 2px 8px oklch(0.245 0.009 75.2 / 8%);
 }
 ```
-````
 
-## Reminders
+Put custom tokens after the standard ones in each block, under a `/* custom */` comment. Give every custom color that is used as a fill a `-foreground` partner; hover and active variants share their base token's foreground.
 
-- One code block. No prose around it.
-- All three sections: `:root`, `.dark`, `@theme inline`.
-- Defaults from `assets/globals.template.css` for anything the user didn't provide.
-- Light-mode shadows tinted with the brand primary; dark-mode shadows untouched.
-- Original names + descriptions preserved as `/* original: name — description */` comments where they exist.
+### 5. Build the dark theme
+
+Use dark values from the source wherever they exist, and derive only what is missing. When deriving:
+
+- **Neutral surfaces and text**: use the template's dark lightness values for each variable (background 0.145, card / popover / sidebar 0.205, quiet fills 0.269, text 0.985), carrying over the hue (and a little chroma, at most 0.02) of the legacy neutrals so a warm-gray brand stays warm in the dark.
+- **`--border` / `--input`**: keep the template's translucent white values; they sit correctly on any dark surface.
+- **`--primary`**: keep the brand color if it is still clearly visible on the dark background (contrast of at least 3:1, check with `contrast`). If it is too dark, raise its lightness with `shade <color> 0.7` (same hue, chroma clamped to gamut). Then recompute `--primary-foreground` with `fg`.
+- **`--destructive` and custom tokens**: derive by role — surfaces go dark, text goes light, brand and status fills follow the `--primary` rule — and recompute their foregrounds. A hover or active variant moves with its base: apply the same lightness difference it had from the base in light mode, rather than treating it as an independent color.
+
+A legacy value kept unchanged in dark mode is still a legacy value: give it its provenance comment and write `same as light` in the map's Dark value column. Record every value you computed in the map as generated, so a designer can see which values came from them and which came from you.
+
+### 6. Fonts, radius, shadows
+
+- **Fonts**: only emit font variables when the source provides fonts. Write the stack directly in `@theme inline` (`--font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;`), keeping the legacy stack as given and adding a generic family at the end if it has none. If the project loads fonts through `next/font` variables, reference the variable instead (`--font-sans: var(--font-inter);`). A heading or display font becomes `--font-heading`.
+- **Radius**: `--radius` is the base, and shadcn derives the scale by multiplication (`sm` ×0.6, `md` ×0.8, `lg` ×1, `xl` ×1.4 …). Set `--radius` to the legacy radius used for cards and larger controls; when the source has a single radius, that is `--radius` whatever it is called. Convert px to rem (÷16). If the legacy system has its own explicit scale that these multipliers would distort, write the legacy values into the matching `--radius-*` lines in `@theme inline` and say so in the map.
+- **Shadows**: shadcn's default theme defines none; Tailwind's built-in scale applies. Only when the source has shadow tokens, add them as custom tokens bound to `--shadow-*`. Leave them out otherwise.
+
+### 7. Write and validate
+
+1. Assemble `globals.css` in the template's order. For a new file (or chat output) include the template's import header and `@layer base` block. Values may be written in whatever format the source used at this point.
+2. Normalize colors: `node <skill-dir>/scripts/color.mjs convert <file>` (`<skill-dir>` is the directory this SKILL.md is in) rewrites every hex / rgb / hsl literal as `oklch()`, including colors inside shadow values, leaving comments alone (so provenance comments keep the original values).
+3. Validate: `node <skill-dir>/scripts/color.mjs check <file>`. Fix every ERROR (missing variable, unbound reference). For each WARN about contrast below 4.5:1, either fix the generated foreground or — if both colors came from the legacy theme — keep them and note the pair in the map; the user's brand decisions are theirs to change. The stock shadcn theme itself produces one such warning (`--muted-foreground` on `--muted`), which is fine to leave. Mention any `note` about a fill under 3:1 against the background in your summary.
+4. Write `theme-map.md` from `assets/theme-map.template.md`, following `references/translation-layer.md`. Write `legacy-aliases.css` if it applies.
+
+If Node is not available, do the conversion by hand as carefully as you can, keep the original hex values in the provenance comments, and say in the summary that the values were not machine-checked.
+
+## Rules for the CSS
+
+- **Names**: kebab-case. Use shadcn's names for everything that maps; never rename a shadcn variable to match the legacy system.
+- **Color format**: `oklch()`, as shadcn ships today. Older projects whose components expect bare HSL channels (`--primary: 222 47% 11%` used as `hsl(var(--primary))`) are Tailwind v3 setups — tell the user the output targets Tailwind v4 rather than emitting the old format.
+- **No `--destructive-foreground`** by default; current shadcn no longer defines it. If the legacy theme has an explicit on-danger color, keep it as a custom token.
+- **Legacy shadcn input**: bare HSL channels get wrapped (`hsl(222 47% 11%)`) before conversion; `--radius` carries over.
+- **Comments**: a provenance comment on each value that came from the source — `/* legacy: color.brand.500 (#ff5722) — main action color */` — with the description dropped if there is none. For an aliased token show the chain: `/* legacy: light.bg.page → core.gray.0 (#ffffff) */`. Values you generated get no comment; the map explains them. Nothing else needs commenting.
+- **Color math**: `color.mjs` also has `to-oklch`, `to-hex` (for translating back to a legacy format), `contrast` and `mix`. Use it for every conversion and comparison.
+
+## Translating later
+
+When `theme-map.md` already exists and the user asks to rename variables in code, find what an old token became, export the theme back to the legacy format, or update the theme because tokens changed, read `references/translation-layer.md` and work from the map. Treat the map as the record of decisions: on a re-run, keep existing mappings stable and change only what the new input changes.
